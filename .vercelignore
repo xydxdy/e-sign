@@ -1,0 +1,11 @@
+# Never upload local secrets or data. Vercel rebuilds everything else from source.
+.env
+.env.*
+!.env.example
+.data
+.next
+node_modules
+test-results
+playwright-report
+tests
+public/pdfjs
