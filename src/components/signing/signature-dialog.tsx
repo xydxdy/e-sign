@@ -1,0 +1,300 @@
+"use client";
+
+import { Loader2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { SignatureMethod } from "@/lib/fields";
+
+const INK = "#0d1738";
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not read the signature"))), "image/png"),
+  );
+}
+
+/** Pointer-based pad: works with mouse, touch, and stylus. */
+function DrawPad({ onChange }: { onChange: (canvas: HTMLCanvasElement | null) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef(false);
+  const last = useRef<{ x: number; y: number; midX: number; midY: number } | null>(null);
+  const bounds = useRef<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
+
+  useEffect(() => {
+    const node = canvas.current!;
+    const ratio = Math.max(window.devicePixelRatio || 1, 2);
+    const rect = node.getBoundingClientRect();
+    node.width = Math.floor(rect.width * ratio);
+    node.height = Math.floor(rect.height * ratio);
+    const ctx = node.getContext("2d")!;
+    ctx.scale(ratio, ratio);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = INK;
+    ctx.lineWidth = 2.4;
+  }, []);
+
+  const point = (event: React.PointerEvent) => {
+    const rect = canvas.current!.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+  const track = (x: number, y: number) => {
+    const b = bounds.current;
+    bounds.current = b
+      ? { minX: Math.min(b.minX, x), minY: Math.min(b.minY, y), maxX: Math.max(b.maxX, x), maxY: Math.max(b.maxY, y) }
+      : { minX: x, minY: y, maxX: x, maxY: y };
+  };
+
+  /** The drawing, cropped to its strokes so it fills the signature field well. */
+  const exportTrimmed = useCallback(() => {
+    const source = canvas.current!;
+    const b = bounds.current;
+    if (!b) return null;
+    const ratio = source.width / source.getBoundingClientRect().width;
+    const pad = 4;
+    const sx = Math.max(0, (b.minX - pad) * ratio);
+    const sy = Math.max(0, (b.minY - pad) * ratio);
+    const sw = Math.min(source.width - sx, (b.maxX - b.minX + pad * 2) * ratio);
+    const sh = Math.min(source.height - sy, (b.maxY - b.minY + pad * 2) * ratio);
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(sw));
+    out.height = Math.max(1, Math.round(sh));
+    out.getContext("2d")!.drawImage(source, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    return out;
+  }, []);
+
+  return (
+    <div className="space-y-1.5">
+      <canvas
+        ref={canvas}
+        data-testid="signature-pad"
+        aria-label="Signature drawing area"
+        className="h-44 w-full touch-none rounded-lg border bg-zinc-50"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drawing.current = true;
+          const p = point(event);
+          last.current = { ...p, midX: p.x, midY: p.y };
+          track(p.x, p.y);
+          const ctx = canvas.current!.getContext("2d")!;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 1.2, 0, Math.PI * 2);
+          ctx.fill();
+        }}
+        onPointerMove={(event) => {
+          if (!drawing.current || !last.current) return;
+          const p = point(event);
+          const midX = (last.current.x + p.x) / 2;
+          const midY = (last.current.y + p.y) / 2;
+          const ctx = canvas.current!.getContext("2d")!;
+          ctx.beginPath();
+          ctx.moveTo(last.current.midX, last.current.midY);
+          ctx.quadraticCurveTo(last.current.x, last.current.y, midX, midY);
+          ctx.stroke();
+          last.current = { ...p, midX, midY };
+          track(p.x, p.y);
+        }}
+        onPointerUp={() => {
+          drawing.current = false;
+          onChange(exportTrimmed());
+        }}
+        onPointerCancel={() => {
+          drawing.current = false;
+        }}
+      />
+      <div className="flex justify-between text-xs text-zinc-500">
+        <span>Sign with your mouse, finger, or stylus</span>
+        <button
+          type="button"
+          className="underline underline-offset-2 hover:text-zinc-900"
+          onClick={() => {
+            const node = canvas.current!;
+            node.getContext("2d")!.clearRect(0, 0, node.width, node.height);
+            bounds.current = null;
+            onChange(null);
+          }}
+        >
+          Clear
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Draws typed text onto a canvas, so it behaves like any other signature image. */
+async function renderTyped(text: string, fontFamily: string): Promise<HTMLCanvasElement> {
+  const size = 96;
+  const family = `${fontFamily}, "Noto Sans Thai", "Thonburi", cursive, sans-serif`;
+  await document.fonts.load(`${size}px ${fontFamily}`, text).catch(() => undefined);
+  const measure = document.createElement("canvas").getContext("2d")!;
+  measure.font = `${size}px ${family}`;
+  const metrics = measure.measureText(text);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(metrics.width + 32);
+  canvas.height = Math.ceil(size * 1.5);
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = `${size}px ${family}`;
+  ctx.fillStyle = INK;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 16, canvas.height / 2);
+  return canvas;
+}
+
+export interface AppliedSignature {
+  blob: Blob;
+  method: SignatureMethod;
+}
+
+export function SignatureDialog({
+  title,
+  kind,
+  defaultText,
+  fontFamily,
+  saved,
+  hasValue,
+  busy,
+  error,
+  onClose,
+  onApply,
+  onUseSaved,
+  onClear,
+}: {
+  title: string;
+  kind: "signature" | "initials";
+  defaultText: string;
+  fontFamily: string;
+  /** A signature adopted earlier in this session, offered for reuse. */
+  saved: { previewUrl: string } | null;
+  hasValue: boolean;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onApply: (signature: AppliedSignature) => void;
+  onUseSaved: () => void;
+  onClear: () => void;
+}) {
+  const [tab, setTab] = useState<SignatureMethod>("draw");
+  const [drawn, setDrawn] = useState<HTMLCanvasElement | null>(null);
+  const [typed, setTyped] = useState(defaultText);
+  const [upload, setUpload] = useState<File | null>(null);
+  const [uploadPreview, setUploadPreview] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  function chooseUpload(file: File | null) {
+    if (uploadPreview) URL.revokeObjectURL(uploadPreview);
+    setUpload(file);
+    setUploadPreview(file ? URL.createObjectURL(file) : null);
+  }
+
+  const ready = tab === "draw" ? drawn !== null : tab === "type" ? typed.trim().length > 0 : upload !== null;
+
+  async function apply() {
+    setLocalError(null);
+    try {
+      if (tab === "upload") {
+        onApply({ blob: upload!, method: "upload" });
+      } else {
+        const canvas = tab === "draw" ? drawn! : await renderTyped(typed.trim(), fontFamily);
+        onApply({ blob: await canvasToBlob(canvas), method: tab });
+      }
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : "Could not read the signature");
+    }
+  }
+
+  const message = localError ?? error;
+
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {kind === "signature" ? "Add your signature." : "Add your initials."} It&apos;s placed on the document when you finish signing.
+          </DialogDescription>
+        </DialogHeader>
+        {saved && (
+          <button
+            type="button"
+            onClick={onUseSaved}
+            className="flex items-center gap-3 rounded-lg border p-2 text-left text-sm hover:bg-zinc-50"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API route, not a static image */}
+            <img src={saved.previewUrl} alt="" className="h-10 max-w-40 object-contain" />
+            <span>Use the one you just added</span>
+          </button>
+        )}
+        <Tabs value={tab} onValueChange={(value) => setTab(value as SignatureMethod)}>
+          <TabsList className="w-full">
+            <TabsTrigger value="draw">Draw</TabsTrigger>
+            <TabsTrigger value="type">Type</TabsTrigger>
+            <TabsTrigger value="upload">Upload</TabsTrigger>
+          </TabsList>
+          <TabsContent value="draw" keepMounted className="data-[hidden]:hidden">
+            <DrawPad onChange={setDrawn} />
+          </TabsContent>
+          <TabsContent value="type" className="space-y-3">
+            <Input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              maxLength={100}
+              aria-label={kind === "signature" ? "Type your name" : "Type your initials"}
+            />
+            <div
+              data-testid="typed-preview"
+              className="flex h-28 items-center justify-center overflow-hidden rounded-lg border bg-zinc-50 px-4 text-4xl whitespace-nowrap"
+              style={{ fontFamily, color: INK }}
+            >
+              {typed}
+            </div>
+          </TabsContent>
+          <TabsContent value="upload" className="space-y-3">
+            <Input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              aria-label="Signature image"
+              onChange={(e) => chooseUpload(e.target.files?.[0] ?? null)}
+            />
+            <div className="flex h-28 items-center justify-center overflow-hidden rounded-lg border bg-zinc-50 text-sm text-zinc-500">
+              {uploadPreview ? (
+                // eslint-disable-next-line @next/next/no-img-element -- a local blob: preview
+                <img src={uploadPreview} alt="Selected signature" className="max-h-full object-contain" />
+              ) : (
+                "PNG, JPEG, or WebP, up to 2 MB"
+              )}
+            </div>
+          </TabsContent>
+        </Tabs>
+        {message && (
+          <p role="alert" className="text-sm text-red-600">
+            {message}
+          </p>
+        )}
+        <DialogFooter className="sm:justify-between">
+          {hasValue ? (
+            <Button variant="ghost" onClick={onClear}>
+              Clear current
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button onClick={apply} disabled={!ready || busy}>
+            {busy && <Loader2 className="animate-spin" />} Apply
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
