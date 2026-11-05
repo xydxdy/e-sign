@@ -36,6 +36,81 @@ export const FIELD_META: Record<
   stamp: { label: "Stamp", width: 0.2, height: 0.07, hint: "Configured stamp" },
 };
 
+export const TEXT_ALIGNS = ["left", "center", "right"] as const;
+export type TextAlign = (typeof TEXT_ALIGNS)[number];
+
+/** Field types that show a typed or chosen value on one line or a text block. */
+export const ALIGNABLE_FIELDS: readonly FieldKind[] = [
+  "text",
+  "textarea",
+  "name",
+  "email",
+  "number",
+  "date",
+  "select",
+];
+
+/** The flexbox equivalent of a text alignment, for values laid out in a flex container. */
+export const ALIGN_TO_JUSTIFY: Record<TextAlign, "flex-start" | "center" | "flex-end"> = {
+  left: "flex-start",
+  center: "center",
+  right: "flex-end",
+};
+
+/** "check" is a tick alone (blank when unticked); "box" is a tick in a box (empty box when unticked). */
+export const CHECK_STYLES = ["check", "box"] as const;
+export type CheckStyle = (typeof CHECK_STYLES)[number];
+export const DEFAULT_CHECK_STYLE: CheckStyle = "check";
+
+export const DATE_FORMATS = [
+  "YYYY-MM-DD",
+  "DD/MM/YYYY",
+  "MM/DD/YYYY",
+  "DD MMM YYYY",
+  "D MMMM YYYY",
+  "MMMM D, YYYY",
+] as const;
+export type DateFormat = (typeof DATE_FORMATS)[number];
+export const DEFAULT_DATE_FORMAT: DateFormat = "YYYY-MM-DD";
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** Displays a stored YYYY-MM-DD date. Anything else is returned as it is. */
+export function formatDate(value: string, format: DateFormat = DEFAULT_DATE_FORMAT): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const month = match && MONTHS[Number(match[2]) - 1];
+  if (!match || !month) return value;
+  const [, yyyy, mm, dd] = match;
+  const day = String(Number(dd));
+  switch (format) {
+    case "YYYY-MM-DD":
+      return value;
+    case "DD/MM/YYYY":
+      return `${dd}/${mm}/${yyyy}`;
+    case "MM/DD/YYYY":
+      return `${mm}/${dd}/${yyyy}`;
+    case "DD MMM YYYY":
+      return `${dd} ${month.slice(0, 3)} ${yyyy}`;
+    case "D MMMM YYYY":
+      return `${day} ${month} ${yyyy}`;
+    case "MMMM D, YYYY":
+      return `${month} ${day}, ${yyyy}`;
+  }
+}
+
 export const TEXT_PRESETS = ["email", "phone", "digits", "alphanumeric"] as const;
 
 const PRESET_PATTERNS: Record<(typeof TEXT_PRESETS)[number], { re: RegExp; message: string }> = {
@@ -64,6 +139,9 @@ export const fieldConfigSchema = z
     placeholder: z.string().max(200).optional(),
     defaultValue: z.string().max(2000).optional(),
     fontSize: z.number().min(6).max(72).optional(),
+    textAlign: z.enum(TEXT_ALIGNS).optional(),
+    dateFormat: z.enum(DATE_FORMATS).optional(),
+    checkStyle: z.enum(CHECK_STYLES).optional(),
     readOnly: z.boolean().optional(),
     options: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
     stampText: z.string().max(100).optional(),
@@ -72,7 +150,7 @@ export const fieldConfigSchema = z
   .strict();
 export type FieldConfig = z.infer<typeof fieldConfigSchema>;
 
-export const DEFAULT_FONT_SIZE = 11;
+export const DEFAULT_FONT_SIZE = 9;
 export const MAX_TEXT_LENGTH = 10_000;
 
 export const fieldInputSchema = z

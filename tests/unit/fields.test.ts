@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   coerceFieldValue,
+  fieldConfigSchema,
   fieldInputSchema,
+  formatDate,
   initialFieldValue,
   validateFieldValue,
   type ValidatableField,
@@ -132,5 +134,38 @@ describe("fieldInputSchema", () => {
     expect(
       fieldInputSchema.safeParse({ ...base, configuration: { pattern: "(a+)+$" } }).success,
     ).toBe(false);
+  });
+});
+
+describe("textAlign configuration", () => {
+  it("accepts left, center, and right, and rejects anything else", () => {
+    for (const textAlign of ["left", "center", "right"]) {
+      expect(fieldConfigSchema.safeParse({ textAlign }).success).toBe(true);
+    }
+    expect(fieldConfigSchema.safeParse({ textAlign: "justify" }).success).toBe(false);
+  });
+});
+
+describe("formatDate", () => {
+  it.each([
+    ["YYYY-MM-DD", "2026-03-05"],
+    ["DD/MM/YYYY", "05/03/2026"],
+    ["MM/DD/YYYY", "03/05/2026"],
+    ["DD MMM YYYY", "05 Mar 2026"],
+    ["D MMMM YYYY", "5 March 2026"],
+    ["MMMM D, YYYY", "March 5, 2026"],
+  ] as const)("formats %s", (format, expected) => {
+    expect(formatDate("2026-03-05", format)).toBe(expected);
+  });
+
+  it("defaults to the stored form, and leaves values that aren't dates alone", () => {
+    expect(formatDate("2026-03-05")).toBe("2026-03-05");
+    expect(formatDate("today", "DD/MM/YYYY")).toBe("today");
+    expect(formatDate("2026-13-05", "D MMMM YYYY")).toBe("2026-13-05");
+  });
+
+  it("is accepted in a field's configuration only with a known format", () => {
+    expect(fieldConfigSchema.safeParse({ dateFormat: "DD/MM/YYYY" }).success).toBe(true);
+    expect(fieldConfigSchema.safeParse({ dateFormat: "YY/M/D" }).success).toBe(false);
   });
 });

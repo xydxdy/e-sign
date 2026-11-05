@@ -15,6 +15,13 @@
       "when": 1793781040050,
       "tag": "0001_audit_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793906206532,
+      "tag": "0002_invitation_token_encrypted",
+      "breakpoints": true
     }
   ]
 }

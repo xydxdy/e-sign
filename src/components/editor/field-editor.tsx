@@ -16,6 +16,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { CheckMark } from "@/components/check-mark";
 import { PdfPage, useElementWidth, usePdfDocument } from "@/components/pdf/pdf-pages";
 import { Button } from "@/components/ui/button";
 import type { PageInfo, Party } from "@/db/schema";
@@ -27,7 +28,15 @@ import {
   type Rect,
   type ResizeHandle,
 } from "@/lib/coordinates";
-import { DEFAULT_FONT_SIZE, FIELD_META, FIELD_TYPES, type FieldInput, type FieldKind } from "@/lib/fields";
+import {
+  ALIGN_TO_JUSTIFY,
+  DEFAULT_CHECK_STYLE,
+  DEFAULT_FONT_SIZE,
+  FIELD_META,
+  FIELD_TYPES,
+  type FieldInput,
+  type FieldKind,
+} from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { FIELD_ICONS } from "./field-icons";
 import { FieldProperties } from "./field-properties";
@@ -562,15 +571,20 @@ function FieldBox({
         fontSize: Math.min(fontSize, 14),
       }}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden px-1">
-        <Icon className="size-3.5 shrink-0" />
-        {field.fieldType !== "checkbox" && (
+      {field.fieldType === "checkbox" ? (
+        <CheckMark checked markStyle={field.configuration.checkStyle ?? DEFAULT_CHECK_STYLE} />
+      ) : (
+        <div
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden px-1"
+          style={{ justifyContent: ALIGN_TO_JUSTIFY[field.configuration.textAlign ?? "left"] }}
+        >
+          {field.fieldType !== "select" && <Icon className="size-3.5 shrink-0" />}
           <span className="truncate leading-none font-medium">
             {field.configuration.placeholder || field.label}
             {field.required && " *"}
           </span>
-        )}
-      </div>
+        </div>
+      )}
       {selected &&
         HANDLES.map(({ handle, className }) => (
           <span

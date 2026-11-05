@@ -21,8 +21,10 @@ import {
   getOwnedDocument,
   saveFields,
   updateDocumentSettings,
+  updateParty,
 } from "@/server/services/documents";
 import {
+  getInvitationLink,
   regenerateInvitation,
   resendInvitation,
   revokeInvitation,
@@ -401,6 +403,61 @@ describe("invitation expiration and revocation", () => {
       .set({ expiresAt: new Date(Date.now() - 1000) })
       .where(eq(signingInvitations.documentId, s.documentId));
     await expectAppError(resolveToken(s.links.Employer, signerRequest()), "link_expired", 410);
+  });
+
+  it("lets the owner copy the same live link again, without storing it in the clear", async () => {
+    const s = await sendScenario({});
+    const party = s.parties[0];
+    const { url } = await getInvitationLink(s.ownerId, s.documentId, party.id, META);
+    expect(tokenFrom(url)).toBe(s.links.Employer);
+    await expect(resolveToken(s.links.Employer, signerRequest())).resolves.toBeTruthy();
+
+    const [row] = await getDb()
+      .select()
+      .from(signingInvitations)
+      .where(eq(signingInvitations.partyId, party.id));
+    expect(row.tokenEncrypted).toBeTruthy();
+    expect(row.tokenEncrypted).not.toContain(s.links.Employer);
+
+    const events = await getDb()
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.documentId, s.documentId), eq(auditEvents.eventType, "invitation_link_copied")),
+      );
+    expect(events).toHaveLength(1);
+    expect(events[0].partyId).toBe(party.id);
+  });
+
+  it("doesn't let another user copy a link", async () => {
+    const s = await sendScenario({});
+    const stranger = await makeUser("Stranger");
+    await expectAppError(getInvitationLink(stranger.id, s.documentId, s.parties[0].id, META), "not_found", 404);
+  });
+
+  it("copies the replacement after a new link, and nothing after a revoke", async () => {
+    const s = await sendScenario({});
+    const party = s.parties[0];
+    const { url } = await regenerateInvitation(s.ownerId, s.documentId, party.id, META);
+    expect((await getInvitationLink(s.ownerId, s.documentId, party.id, META)).url).toBe(url);
+
+    await revokeInvitation(s.ownerId, s.documentId, party.id, META);
+    await expectAppError(getInvitationLink(s.ownerId, s.documentId, party.id, META), "no_active_link", 409);
+    const rows = await getDb()
+      .select({ tokenEncrypted: signingInvitations.tokenEncrypted })
+      .from(signingInvitations)
+      .where(eq(signingInvitations.partyId, party.id));
+    expect(rows.every((row) => row.tokenEncrypted === null)).toBe(true);
+  });
+
+  it("explains that a link from before encryption can't be copied", async () => {
+    const s = await sendScenario({});
+    const party = s.parties[0];
+    await getDb()
+      .update(signingInvitations)
+      .set({ tokenEncrypted: null })
+      .where(eq(signingInvitations.partyId, party.id));
+    await expectAppError(getInvitationLink(s.ownerId, s.documentId, party.id, META), "link_unavailable", 409);
   });
 
   it("rejects a revoked link", async () => {
@@ -793,6 +850,60 @@ describe("audit trail", () => {
     await expect(
       getDb().delete(auditEvents).where(eq(auditEvents.documentId, s.documentId)),
     ).rejects.toThrow();
+  });
+});
+
+describe("default party", () => {
+  it("starts an uploaded document with Party 1, ready to rename", async () => {
+    const owner = await makeUser();
+    const doc = await createDocument({
+      ownerId: owner.id,
+      title: "A",
+      fileName: "a.pdf",
+      bytes: await makePdf(),
+      defaultParty: true,
+      meta: META,
+    });
+    const parties = await getDb()
+      .select()
+      .from(documentParties)
+      .where(eq(documentParties.documentId, doc.id));
+    expect(parties).toHaveLength(1);
+    expect(parties[0]).toMatchObject({ role: "Party 1", signingOrder: 1, required: true });
+
+    const renamed = await updateParty(owner.id, doc.id, parties[0].id, { role: "Employer" }, META);
+    expect(renamed.role).toBe("Employer");
+    expect(renamed.color).toBe(parties[0].color);
+  });
+
+  it("numbers the next party after it, in signing order", async () => {
+    const owner = await makeUser();
+    const doc = await createDocument({
+      ownerId: owner.id,
+      title: "A",
+      fileName: "a.pdf",
+      bytes: await makePdf(),
+      defaultParty: true,
+      meta: META,
+    });
+    const next = await addParty(owner.id, doc.id, { role: "Party 2" }, META);
+    expect(next.signingOrder).toBe(2);
+  });
+
+  it("adds no party unless asked", async () => {
+    const owner = await makeUser();
+    const doc = await createDocument({
+      ownerId: owner.id,
+      title: "A",
+      fileName: "a.pdf",
+      bytes: await makePdf(),
+      meta: META,
+    });
+    const parties = await getDb()
+      .select()
+      .from(documentParties)
+      .where(eq(documentParties.documentId, doc.id));
+    expect(parties).toHaveLength(0);
   });
 });
 

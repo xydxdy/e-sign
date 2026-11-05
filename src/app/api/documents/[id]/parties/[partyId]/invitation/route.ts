@@ -4,13 +4,14 @@ import { requireUserId } from "@/server/auth";
 import { badRequest } from "@/server/errors";
 import { readJson, requestMeta, route } from "@/server/http";
 import {
+  getInvitationLink,
   regenerateInvitation,
   resendInvitation,
   revokeInvitation,
 } from "@/server/services/invitations";
 import { runWorker } from "@/server/services/worker";
 
-const schema = z.object({ action: z.enum(["regenerate", "revoke", "resend"]) });
+const schema = z.object({ action: z.enum(["copy", "regenerate", "revoke", "resend"]) });
 
 export const POST = route<{ id: string; partyId: string }>(async (request, { params }) => {
   const userId = await requireUserId();
@@ -18,6 +19,8 @@ export const POST = route<{ id: string; partyId: string }>(async (request, { par
   if (!parsed.success) throw badRequest("Unknown action");
   const meta = requestMeta(request);
   switch (parsed.data.action) {
+    case "copy":
+      return NextResponse.json(await getInvitationLink(userId, params.id, params.partyId, meta));
     case "regenerate":
       return NextResponse.json(await regenerateInvitation(userId, params.id, params.partyId, meta));
     case "revoke":

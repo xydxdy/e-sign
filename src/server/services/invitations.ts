@@ -10,7 +10,7 @@ import {
   type Document,
   type Party,
 } from "@/db/schema";
-import { generateToken, hashToken } from "../crypto";
+import { decryptToken, encryptToken, generateToken, hashToken } from "../crypto";
 import { appUrl } from "../email";
 import { badRequest, conflict, notFound } from "../errors";
 import { enforceRateLimit } from "../rate-limit";
@@ -21,7 +21,7 @@ export function signingUrl(token: string): string {
   return `${appUrl()}/sign/${token}`;
 }
 
-/** Revokes any live link for the party and creates a new one. Returns the raw token once. */
+/** Revokes any live link for the party and creates a new one. Returns the raw token. */
 export async function mintInvitation(
   tx: Tx,
   input: {
@@ -35,7 +35,7 @@ export async function mintInvitation(
 ): Promise<string> {
   await tx
     .update(signingInvitations)
-    .set({ revokedAt: new Date() })
+    .set({ revokedAt: new Date(), tokenEncrypted: null })
     .where(
       and(eq(signingInvitations.partyId, input.partyId), isNull(signingInvitations.revokedAt)),
     );
@@ -44,6 +44,7 @@ export async function mintInvitation(
     documentId: input.documentId,
     partyId: input.partyId,
     tokenHash: hashToken(token),
+    tokenEncrypted: encryptToken(token),
     expiresAt: input.expiresAt,
   });
   await recordAudit(tx, {
@@ -102,7 +103,7 @@ const sendSchema = z.object({
 
 export interface SendResult {
   document: Document;
-  /** Raw signing links. Only returned for `links` mode, and never retrievable again. */
+  /** Raw signing links, only for `links` mode. `getInvitationLink` can return them again. */
   links: { partyId: string; role: string; name: string; url: string }[];
 }
 
@@ -251,7 +252,7 @@ async function loadManageableParty(tx: Tx, userId: string, documentId: string, p
   return { doc, party };
 }
 
-/** Replaces the party's link, invalidating the previous one. Returns the new URL once. */
+/** Replaces the party's link, invalidating the previous one. Returns the new URL. */
 export async function regenerateInvitation(
   userId: string,
   documentId: string,
@@ -272,6 +273,40 @@ export async function regenerateInvitation(
   });
 }
 
+/** Returns the party's live link for its owner to copy, without changing the link. */
+export async function getInvitationLink(
+  userId: string,
+  documentId: string,
+  partyId: string,
+  meta: RequestMeta,
+): Promise<{ url: string }> {
+  return getDb().transaction(async (tx) => {
+    await loadManageableParty(tx, userId, documentId, partyId);
+    const [invitation] = await tx
+      .select({
+        expiresAt: signingInvitations.expiresAt,
+        tokenEncrypted: signingInvitations.tokenEncrypted,
+      })
+      .from(signingInvitations)
+      .where(and(eq(signingInvitations.partyId, partyId), isNull(signingInvitations.revokedAt)));
+    if (!invitation || invitation.expiresAt.getTime() <= Date.now()) {
+      throw conflict("no_active_link", "This party has no active link.");
+    }
+    const token = invitation.tokenEncrypted ? decryptToken(invitation.tokenEncrypted) : null;
+    if (!token) {
+      throw conflict("link_unavailable", "This link can't be copied. Create a new link instead.");
+    }
+    await recordAudit(tx, {
+      documentId,
+      partyId,
+      actorUserId: userId,
+      meta,
+      eventType: "invitation_link_copied",
+    });
+    return { url: signingUrl(token) };
+  });
+}
+
 export async function revokeInvitation(
   userId: string,
   documentId: string,
@@ -282,7 +317,7 @@ export async function revokeInvitation(
     await loadManageableParty(tx, userId, documentId, partyId);
     const revoked = await tx
       .update(signingInvitations)
-      .set({ revokedAt: new Date() })
+      .set({ revokedAt: new Date(), tokenEncrypted: null })
       .where(and(eq(signingInvitations.partyId, partyId), isNull(signingInvitations.revokedAt)))
       .returning({ id: signingInvitations.id });
     if (revoked.length === 0) throw conflict("no_active_link", "This party has no active link.");

@@ -18,12 +18,17 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import { CheckMark } from "@/components/check-mark";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { displayedSize } from "@/lib/coordinates";
 import {
+  ALIGN_TO_JUSTIFY,
+  DEFAULT_CHECK_STYLE,
+  DEFAULT_DATE_FORMAT,
   DEFAULT_FONT_SIZE,
   FIELD_META,
+  formatDate,
   type AttachmentValue,
   type SignatureValue,
 } from "@/lib/fields";
@@ -607,6 +612,7 @@ function FieldControl({
 }) {
   const config = field.configuration;
   const text = (value ?? "") as string;
+  const align = config.textAlign ?? "left";
   switch (field.fieldType) {
     case "signature":
     case "initials": {
@@ -631,16 +637,16 @@ function FieldControl({
     }
     case "checkbox":
       return (
-        <label className="flex size-full cursor-pointer items-center justify-center">
+        <label className={cn("relative flex size-full items-center justify-center text-zinc-900", editable && "cursor-pointer")}>
           <input
             type="checkbox"
             aria-label={label}
             disabled={!editable}
             checked={value === true}
             onChange={(e) => onChange(e.target.checked)}
-            className="size-[85%] cursor-pointer"
-            style={{ accentColor: color }}
+            className={cn("absolute inset-0 m-0 size-full opacity-0", editable && "cursor-pointer")}
           />
+          <CheckMark checked={value === true} markStyle={config.checkStyle ?? DEFAULT_CHECK_STYLE} />
         </label>
       );
     case "radio":
@@ -669,7 +675,8 @@ function FieldControl({
           disabled={!editable}
           value={text}
           onChange={(e) => onChange(e.target.value)}
-          className={INPUT_CLASS}
+          className={cn(INPUT_CLASS, "appearance-none")}
+          style={{ textAlign: align, textAlignLast: align }}
         >
           <option value="">{placeholder}</option>
           {(config.options ?? []).map((option) => (
@@ -688,6 +695,7 @@ function FieldControl({
           placeholder={editable ? placeholder : undefined}
           onChange={(e) => onChange(e.target.value)}
           className={cn(INPUT_CLASS, "resize-none leading-tight")}
+          style={{ textAlign: align }}
           maxLength={config.validation?.maxLength}
         />
       );
@@ -730,20 +738,55 @@ function FieldControl({
           )}
         </button>
       );
+    case "date":
+      // A native date input always uses the browser's format, so its own text is hidden
+      // and the value is shown as it will appear in the PDF.
+      return (
+        <div className="relative size-full">
+          <input
+            aria-label={label}
+            disabled={!editable}
+            type="date"
+            value={text}
+            min={config.validation?.minDate}
+            max={config.validation?.maxDate}
+            onChange={(e) => onChange(e.target.value)}
+            onClick={(e) => {
+              try {
+                e.currentTarget.showPicker();
+              } catch {
+                // Not supported here: the browser's own date controls still work.
+              }
+            }}
+            className={cn(INPUT_CLASS, "[&::-webkit-datetime-edit]:opacity-0")}
+            style={{ color: "transparent" }}
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 flex items-center overflow-hidden pr-6 pl-[2px] whitespace-nowrap text-zinc-900"
+            style={{ justifyContent: ALIGN_TO_JUSTIFY[align] }}
+          >
+            {text ? (
+              formatDate(text, config.dateFormat)
+            ) : editable ? (
+              <span className="text-zinc-500/80">{config.dateFormat ?? DEFAULT_DATE_FORMAT}</span>
+            ) : null}
+          </span>
+        </div>
+      );
     default:
       return (
         <input
           aria-label={label}
           disabled={!editable}
-          type={field.fieldType === "date" ? "date" : field.fieldType === "email" ? "email" : "text"}
+          type={field.fieldType === "email" ? "email" : "text"}
           inputMode={field.fieldType === "number" ? "decimal" : undefined}
           value={text}
           placeholder={editable ? placeholder : undefined}
-          min={field.fieldType === "date" ? config.validation?.minDate : undefined}
-          max={field.fieldType === "date" ? config.validation?.maxDate : undefined}
           maxLength={config.validation?.maxLength}
           onChange={(e) => onChange(e.target.value)}
           className={INPUT_CLASS}
+          style={{ textAlign: align }}
         />
       );
   }
@@ -832,8 +875,8 @@ function CompletedOverlay({ field, token, scale }: { field: CompletedField; toke
       break;
     case "checkbox":
       content = (
-        <span className="flex size-full items-center justify-center font-bold" aria-label={value === true ? "Ticked" : "Not ticked"}>
-          {value === true ? "✓" : ""}
+        <span className="flex size-full items-center justify-center" aria-label={value === true ? "Ticked" : "Not ticked"}>
+          <CheckMark checked={value === true} markStyle={config.checkStyle ?? DEFAULT_CHECK_STYLE} />
         </span>
       );
       break;
@@ -865,8 +908,15 @@ function CompletedOverlay({ field, token, scale }: { field: CompletedField; toke
       break;
     default:
       content = (
-        <span className={cn("block size-full px-[2px]", field.fieldType === "textarea" ? "leading-tight whitespace-pre-wrap" : "flex items-center truncate")}>
-          {value === null || value === undefined ? "" : String(value)}
+        <span
+          className={cn("block size-full px-[2px]", field.fieldType === "textarea" ? "leading-tight whitespace-pre-wrap" : "flex items-center truncate")}
+          style={{ textAlign: config.textAlign ?? "left", justifyContent: ALIGN_TO_JUSTIFY[config.textAlign ?? "left"] }}
+        >
+          {value === null || value === undefined
+            ? ""
+            : field.fieldType === "date"
+              ? formatDate(String(value), config.dateFormat)
+              : String(value)}
         </span>
       );
   }

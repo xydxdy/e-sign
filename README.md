@@ -94,11 +94,11 @@ Failed jobs retry with backoff. After 5 attempts finalization stops, and the own
 
 ### Invitation tokens and email
 
-Tokens are 256 bits from a CSPRNG, and only their SHA-256 is stored. This means a link can't be shown or re-sent later, which has these consequences:
+Tokens are 256 bits from a CSPRNG. The database holds their SHA-256 and an encrypted copy, never the token in the clear, which has these consequences:
 
 - **The email queue never holds a token.** The worker mints the token immediately before sending.
 - **Resending replaces the link.** The previous one stops working.
-- **Manual links are shown once**, when sent or regenerated.
+- **Signing links stay available to the document's owner** while they're live. Each token is stored as a SHA-256 hash for lookup, plus an AES-256-GCM copy keyed from `AUTH_SECRET`. Revoking or replacing a link deletes that copy, and copying a link is audited. Changing `AUTH_SECRET` makes stored copies unreadable, so the owner creates new links instead.
 - **If the provider accepts a message but the worker crashes before recording it,** the retry sends a second email with a new link and the first link stops working. Duplicates are rare, and the newest link always works.
 
 Logical sends are deduplicated by a unique idempotency key. One-time codes are emailed directly, so they're never written to the database in the clear.

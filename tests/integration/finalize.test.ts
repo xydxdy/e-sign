@@ -11,7 +11,9 @@ import {
   signatureRecords,
 } from "@/db/schema";
 import { sha256Hex } from "@/server/crypto";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { FontSet } from "@/server/pdf/fonts";
+import { stampFields } from "@/server/pdf/render";
 import { AppError } from "@/server/errors";
 import { storeSignature, submitSigning } from "@/server/services/signing";
 import { finalizeDocument } from "@/server/services/finalize";
@@ -267,6 +269,87 @@ describe("field rendering", () => {
       overrides: { x: 0.1, y: 0.1, width: 0.2, height: 0.04, configuration: { fontSize: 24 } },
     });
     expect(pages[0].texts.some((t) => t.str.startsWith("A very long"))).toBe(true);
+  });
+
+  it("draws text at the field's chosen alignment", async () => {
+    const box = { x: 0.1, y: 0.1, width: 0.5, height: 0.04 };
+    const startOf = async (textAlign?: "center" | "right") => {
+      const pages = await singleField({
+        type: "name",
+        value: "Aligned",
+        overrides: { ...box, configuration: { textAlign } },
+      });
+      return pages[0].texts.find((t) => t.str.includes("Aligned"))!.x;
+    };
+    const left = await startOf();
+    const center = await startOf("center");
+    const right = await startOf("right");
+    const fieldLeft = box.x * 612;
+    const fieldWidth = box.width * 612;
+    expect(left).toBeCloseTo(fieldLeft + 2, 0);
+    expect(center).toBeGreaterThan(fieldLeft + fieldWidth * 0.3);
+    expect(right).toBeGreaterThan(center);
+    // Centered text has the same margin on both sides, and right-aligned text twice that margin.
+    expect(right - left).toBeCloseTo((center - left) * 2, 0);
+  });
+
+  it("draws a checkbox in its chosen style", async () => {
+    const countStrokes = async (value: boolean, checkStyle?: "check" | "box") => {
+      const bytes = await stampFields(
+        await makePdf(),
+        [
+          {
+            id: "f",
+            pageNumber: 1,
+            fieldType: "checkbox",
+            x: 0.1,
+            y: 0.1,
+            width: 0.05,
+            height: 0.05,
+            configuration: { checkStyle },
+            value,
+            partyName: "A",
+            signedAt: null,
+          },
+        ],
+        async () => new Uint8Array(),
+      );
+      const pdf = await getDocument({ data: new Uint8Array(bytes) }).promise;
+      const { fnArray } = await (await pdf.getPage(1)).getOperatorList();
+      return fnArray.filter((fn) => fn === OPS.stroke || fn === OPS.constructPath).length;
+    };
+    const blank = await countStrokes(false);
+    const tick = await countStrokes(true);
+    const emptyBox = await countStrokes(false, "box");
+    const tickedBox = await countStrokes(true, "box");
+
+    // The default is a tick alone, so an unticked box draws nothing beyond the original page.
+    expect(await countStrokes(true, "check")).toBe(tick);
+    expect(tick).toBeGreaterThan(blank);
+    expect(emptyBox).toBeGreaterThan(blank);
+    expect(tickedBox).toBe(emptyBox + (tick - blank));
+  });
+
+  it("draws a date in the field's chosen format", async () => {
+    const pages = await singleField({
+      type: "date",
+      value: "2026-03-05",
+      overrides: { width: 0.4, configuration: { dateFormat: "D MMMM YYYY" } },
+    });
+    const text = pages[0].texts.map((t) => t.str).join("");
+    expect(text).toContain("5 March 2026");
+    expect(text).not.toContain("2026-03-05");
+  });
+
+  it("aligns each wrapped line of a text area", async () => {
+    const pages = await singleField({
+      type: "textarea",
+      value: "Short\nA much longer second line",
+      overrides: { x: 0.1, y: 0.1, width: 0.5, height: 0.2, configuration: { textAlign: "right" } },
+    });
+    const short = pages[0].texts.find((t) => t.str.includes("Short"))!;
+    const long = pages[0].texts.find((t) => t.str.includes("longer"))!;
+    expect(short.x).toBeGreaterThan(long.x);
   });
 
   it("wraps a text area across lines, within the field", async () => {

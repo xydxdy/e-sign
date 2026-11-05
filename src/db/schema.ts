@@ -282,8 +282,13 @@ export const signingInvitations = pgTable(
     partyId: uuid("party_id")
       .notNull()
       .references(() => documentParties.id, { onDelete: "cascade" }),
-    /** SHA-256 of the token. The raw token is never persisted. */
+    /** SHA-256 of the token, used to look a link up. */
     tokenHash: text("token_hash").notNull().unique(),
+    /**
+     * The token, encrypted so its owner can copy the link again. Cleared when the link is
+     * revoked, and null for links created before this column existed.
+     */
+    tokenEncrypted: text("token_encrypted"),
     expiresAt: ts("expires_at").notNull(),
     revokedAt: ts("revoked_at"),
     firstOpenedAt: ts("first_opened_at"),

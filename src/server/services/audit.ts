@@ -21,6 +21,7 @@ export const AUDIT_EVENT_LABELS: Record<string, string> = {
   party_removed: "Party removed",
   document_sent: "Document sent for signing",
   invitation_generated: "Signing link generated",
+  invitation_link_copied: "Signing link copied by the owner",
   invitation_sent: "Invitation email sent",
   invitation_send_failed: "Invitation email failed",
   invitation_revoked: "Signing link revoked",

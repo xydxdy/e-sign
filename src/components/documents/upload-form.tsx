@@ -58,13 +58,14 @@ export function UploadForm({
           contentType: "application/pdf",
         });
         ({ id } = await api<{ id: string }>("/api/documents/from-blob", {
-          json: { pathname: blob.pathname, fileName: file.name, title, isTemplate },
+          json: { pathname: blob.pathname, fileName: file.name, title, isTemplate, defaultParty: true },
         }));
       } else {
         const form = new FormData();
         form.set("file", file);
         form.set("title", title);
         form.set("isTemplate", String(isTemplate));
+        form.set("defaultParty", "true");
         ({ id } = await api<{ id: string }>("/api/documents", { form }));
       }
       router.push(isTemplate ? `/templates/${id}/edit` : `/documents/${id}/edit`);

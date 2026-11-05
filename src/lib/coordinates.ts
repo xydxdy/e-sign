@@ -146,3 +146,18 @@ export function localToPdf(
     y: placement.y + lx * sin + ly * cos,
   };
 }
+
+/**
+ * Where content starts inside a box of `boxWidth`, for the given alignment. Content too
+ * wide for the box starts at the left padding, so its beginning is never cut off.
+ */
+export function alignedOffset(
+  align: "left" | "center" | "right",
+  boxWidth: number,
+  contentWidth: number,
+  padding: number,
+): number {
+  if (align === "left") return padding;
+  const offset = align === "center" ? (boxWidth - contentWidth) / 2 : boxWidth - padding - contentWidth;
+  return Math.max(padding, offset);
+}

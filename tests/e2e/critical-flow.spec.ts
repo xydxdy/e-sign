@@ -101,10 +101,18 @@ test("two parties sign different fields of one PDF through separate links", asyn
   const documentId = page.url().split("/documents/")[1].split("/")[0];
   await expect(page.locator('[data-page-number="2"]')).toBeVisible();
 
-  // Two parties, with distinct colors.
-  await page.getByLabel("New party role").fill("Employer");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  // A new document starts with Party 1, which can be renamed.
+  await expect(page.getByRole("button", { name: /^Party 1/ })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Rename Party 1" }).click();
+  await page.getByLabel("Party name").fill("Ignored");
+  await page.getByLabel("Party name").press("Escape");
+  await expect(page.getByRole("button", { name: /^Party 1/ })).toBeVisible();
+  await page.getByRole("button", { name: "Rename Party 1" }).click();
+  await page.getByLabel("Party name").fill("Employer");
+  await page.getByLabel("Party name").press("Enter");
   await expect(page.getByRole("button", { name: /^Employer/ })).toBeVisible();
+
+  // A second party, with a distinct color.
   await page.getByLabel("New party role").fill("Employee");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Employee/ })).toBeVisible();
@@ -181,7 +189,15 @@ test("two parties sign different fields of one PDF through separate links", asyn
   expect(linkA).not.toBe(linkB);
   await page.screenshot({ path: "test-results/screens/03-links.png" });
   await page.getByRole("button", { name: "Done" }).click();
+  // Neither popup is left behind. Matched by text: a popup underneath another has no ARIA role.
+  await expect(page.getByText("Signing links", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Send for signing?", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Pending")).toBeVisible();
+
+  // Each link can still be copied after the popup is closed, and it's the same link.
+  await page.locator('[data-party="Employer"]').getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link for Employer copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(linkA);
 
   const apiA = linkA.replace("/sign/", "/api/sign/");
   const apiB = linkB.replace("/sign/", "/api/sign/");
@@ -369,8 +385,9 @@ test("main pages load, and a template becomes an independent document", async ({
   });
   await page.getByRole("button", { name: "Upload and place fields" }).click();
   await page.waitForURL("**/templates/*/edit");
-  await page.getByLabel("New party role").fill("Counterparty");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Rename Party 1" }).click();
+  await page.getByLabel("Party name").fill("Counterparty");
+  await page.getByLabel("Party name").press("Enter");
   await expect(page.getByRole("button", { name: /^Counterparty/ })).toBeVisible();
   await dropField(page, "signature", 1, 0.4, 0.5);
   await page.getByRole("button", { name: "Use template" }).click();

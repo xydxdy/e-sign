@@ -24,7 +24,7 @@ export async function voidDocument(
       .where(eq(documents.id, documentId));
     await tx
       .update(signingInvitations)
-      .set({ revokedAt: now })
+      .set({ revokedAt: now, tokenEncrypted: null })
       .where(
         and(eq(signingInvitations.documentId, documentId), isNull(signingInvitations.revokedAt)),
       );

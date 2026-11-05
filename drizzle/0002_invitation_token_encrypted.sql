@@ -1,0 +1,1 @@
+ALTER TABLE "signing_invitations" ADD COLUMN "token_encrypted" text;

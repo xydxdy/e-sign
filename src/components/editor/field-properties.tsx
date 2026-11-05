@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Trash2 } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Copy, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,8 +9,27 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type { Party } from "@/db/schema";
 import { clampRect } from "@/lib/coordinates";
-import { DEFAULT_FONT_SIZE, FIELD_META, TEXT_PRESETS, type FieldConfig } from "@/lib/fields";
+import {
+  ALIGNABLE_FIELDS,
+  DATE_FORMATS,
+  DEFAULT_CHECK_STYLE,
+  DEFAULT_DATE_FORMAT,
+  DEFAULT_FONT_SIZE,
+  FIELD_META,
+  formatDate,
+  TEXT_PRESETS,
+  type CheckStyle,
+  type DateFormat,
+  type FieldConfig,
+  type TextAlign,
+} from "@/lib/fields";
 import type { EditorField } from "./field-editor";
+
+const ALIGN_OPTIONS: { value: TextAlign; label: string; icon: typeof AlignLeft }[] = [
+  { value: "left", label: "Align left", icon: AlignLeft },
+  { value: "center", label: "Align center", icon: AlignCenter },
+  { value: "right", label: "Align right", icon: AlignRight },
+];
 
 const num = (value: string) => (value === "" ? undefined : Number(value));
 
@@ -116,6 +135,41 @@ export function FieldProperties({
         </Row>
       )}
 
+      {type === "checkbox" && (
+        <Row label="Checkbox style" id="prop-check-style">
+          <NativeSelect
+            id="prop-check-style"
+            value={config.checkStyle ?? DEFAULT_CHECK_STYLE}
+            onChange={(e) => {
+              const checkStyle = e.target.value as CheckStyle;
+              setConfig({ checkStyle: checkStyle === DEFAULT_CHECK_STYLE ? undefined : checkStyle });
+            }}
+          >
+            <option value="check">✓ Tick only</option>
+            <option value="box">☑ ☐ Box with tick</option>
+          </NativeSelect>
+        </Row>
+      )}
+
+      {type === "date" && (
+        <Row label="Date format" id="prop-date-format">
+          <NativeSelect
+            id="prop-date-format"
+            value={config.dateFormat ?? DEFAULT_DATE_FORMAT}
+            onChange={(e) => {
+              const dateFormat = e.target.value as DateFormat;
+              setConfig({ dateFormat: dateFormat === DEFAULT_DATE_FORMAT ? undefined : dateFormat });
+            }}
+          >
+            {DATE_FORMATS.map((format) => (
+              <option key={format} value={format}>
+                {formatDate("2026-12-31", format)}
+              </option>
+            ))}
+          </NativeSelect>
+        </Row>
+      )}
+
       {hasDefault && (
         <Row label="Default value" id="prop-default" hint={type === "date" ? 'YYYY-MM-DD, or "today" for the signing date' : type === "checkbox" ? 'Enter "true" to start ticked' : undefined}>
           <Input id="prop-default" value={config.defaultValue ?? ""} maxLength={2000} onChange={(e) => setConfig({ defaultValue: e.target.value || undefined })} />
@@ -126,6 +180,31 @@ export function FieldProperties({
         <Row label="Font size (pt)" id="prop-font">
           <Input id="prop-font" type="number" min={6} max={72} value={config.fontSize ?? DEFAULT_FONT_SIZE} onChange={(e) => setConfig({ fontSize: num(e.target.value) })} />
         </Row>
+      )}
+
+      {ALIGNABLE_FIELDS.includes(type) && (
+        <div className="space-y-1">
+          <p id="prop-align" className="text-xs font-medium text-zinc-600">Text alignment</p>
+          <div role="group" aria-labelledby="prop-align" className="flex gap-1">
+            {ALIGN_OPTIONS.map(({ value, label, icon: Icon }) => {
+              const active = (config.textAlign ?? "left") === value;
+              return (
+                <Button
+                  key={value}
+                  type="button"
+                  variant={active ? "default" : "outline"}
+                  size="icon-sm"
+                  aria-label={label}
+                  aria-pressed={active}
+                  title={label}
+                  onClick={() => setConfig({ textAlign: value === "left" ? undefined : value })}
+                >
+                  <Icon />
+                </Button>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {isText && (

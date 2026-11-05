@@ -27,7 +27,7 @@ import { formatDateTime } from "@/lib/status";
 
 export interface PartyRow extends Party {
   fieldCount: number;
-  link: { expiresAt: string; openedAt: string | null } | null;
+  link: { expiresAt: string; openedAt: string | null; copyable: boolean } | null;
   lastEmail: { status: string; sentAt: string | null } | null;
 }
 
@@ -67,6 +67,7 @@ export function RecipientsManager({
   const [removing, setRemoving] = useState<PartyRow | null>(null);
   const [revoking, setRevoking] = useState<PartyRow | null>(null);
   const [regenerating, setRegenerating] = useState<PartyRow | null>(null);
+  const [copiedPartyId, setCopiedPartyId] = useState<string | null>(null);
 
   async function run(action: () => Promise<unknown>, success?: string) {
     try {
@@ -101,6 +102,28 @@ export function RecipientsManager({
       toast.error(errorMessage(e));
     } finally {
       setSending(false);
+    }
+  }
+
+  async function copyLink(party: PartyRow) {
+    let url: string;
+    try {
+      ({ url } = await api<{ url: string }>(
+        `/api/documents/${doc.id}/parties/${party.id}/invitation`,
+        { json: { action: "copy" } },
+      ));
+    } catch (e) {
+      toast.error(errorMessage(e));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedPartyId(party.id);
+      setTimeout(() => setCopiedPartyId((current) => (current === party.id ? null : current)), 1500);
+      toast.success(`Link for ${party.role} copied`);
+    } catch {
+      // Some browsers block clipboard writes after a network request, so show the link instead.
+      setIssued([{ role: party.role, name: party.name, url }]);
     }
   }
 
@@ -171,6 +194,11 @@ export function RecipientsManager({
                         : "No active link"}
                       {party.lastEmail && ` · ${EMAIL_LABEL[party.lastEmail.status] ?? party.lastEmail.status}`}
                     </span>
+                    {party.link?.copyable && (
+                      <Button variant="outline" size="xs" onClick={() => void copyLink(party)}>
+                        {copiedPartyId === party.id ? <Check /> : <Copy />} Copy link
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="xs"
@@ -298,7 +326,7 @@ export function RecipientsManager({
         open={revoking !== null}
         onOpenChange={(open) => !open && setRevoking(null)}
         title="Revoke this link?"
-        description={`${revoking?.name || revoking?.role} won't be able to sign until you issue a new link.`}
+        description={`${revoking?.name || revoking?.role || "This party"} won't be able to sign until you issue a new link.`}
         confirmLabel="Revoke link"
         destructive
         onConfirm={() =>
@@ -316,7 +344,7 @@ export function RecipientsManager({
         open={regenerating !== null}
         onOpenChange={(open) => !open && setRegenerating(null)}
         title="Create a new link?"
-        description="The party's current link stops working. The new link is shown once, for you to copy and share."
+        description="The party's current link stops working, so you'll need to share the new one."
         confirmLabel="Create new link"
         onConfirm={async () => {
           if (!regenerating) return;
@@ -352,7 +380,7 @@ export function RecipientsManager({
           <DialogHeader>
             <DialogTitle>Signing links</DialogTitle>
             <DialogDescription>
-              Each link is unique to one party. Copy them now: for security, they can&apos;t be shown again.
+              Each link is unique to one party. You can copy them again later from the Recipients page.
             </DialogDescription>
           </DialogHeader>
           <ul className="space-y-3">

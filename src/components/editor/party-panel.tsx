@@ -1,7 +1,7 @@
 "use client";
 
-import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { Pencil, Plus, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,9 @@ export function PartyPanel({
 }) {
   const [role, setRole] = useState("");
   const [removing, setRemoving] = useState<Party | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const renameCancelled = useRef(false);
 
   async function add(event: React.FormEvent) {
     event.preventDefault();
@@ -44,6 +47,27 @@ export function PartyPanel({
     }
   }
 
+  function startRename(party: Party) {
+    renameCancelled.current = false;
+    setDraft(party.role);
+    setRenamingId(party.id);
+  }
+
+  async function finishRename(party: Party) {
+    setRenamingId(null);
+    const next = draft.trim();
+    if (renameCancelled.current || !next || next === party.role) return;
+    try {
+      const { party: updated } = await api<{ party: Party }>(
+        `/api/documents/${documentId}/parties/${party.id}`,
+        { method: "PATCH", json: { role: next } },
+      );
+      onPartiesChange(parties.map((p) => (p.id === updated.id ? updated : p)));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  }
+
   return (
     <section className="space-y-2 border-b p-4">
       <h2 className="text-sm font-semibold">Signing parties</h2>
@@ -53,19 +77,49 @@ export function PartyPanel({
       <ul className="space-y-1">
         {parties.map((party) => (
           <li key={party.id} className="group flex items-center">
-            <button
-              type="button"
-              aria-pressed={party.id === activePartyId}
-              onClick={() => onActivate(party.id)}
-              className={cn(
-                "flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm",
-                party.id === activePartyId ? "border-zinc-400 bg-zinc-50" : "border-transparent hover:bg-zinc-50",
-              )}
-            >
-              <span className="size-3 shrink-0 rounded-full" style={{ background: party.color }} aria-hidden />
-              <span className="truncate">{party.role}</span>
-              <span className="ml-auto text-xs text-zinc-500 tabular-nums">{fieldCount(party.id)}</span>
-            </button>
+            {renamingId === party.id ? (
+              <Input
+                autoFocus
+                aria-label="Party name"
+                value={draft}
+                maxLength={100}
+                onChange={(e) => setDraft(e.target.value)}
+                onFocus={(e) => e.target.select()}
+                onBlur={() => void finishRename(party)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Escape") {
+                    renameCancelled.current = true;
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+            ) : (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={party.id === activePartyId}
+                  onClick={() => onActivate(party.id)}
+                  className={cn(
+                    "flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm",
+                    party.id === activePartyId ? "border-zinc-400 bg-zinc-50" : "border-transparent hover:bg-zinc-50",
+                  )}
+                >
+                  <span className="size-3 shrink-0 rounded-full" style={{ background: party.color }} aria-hidden />
+                  <span className="truncate">{party.role}</span>
+                  <span className="ml-auto text-xs text-zinc-500 tabular-nums">{fieldCount(party.id)}</span>
+                </button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="ml-1"
+                  aria-label={`Rename ${party.role}`}
+                  onClick={() => startRename(party)}
+                >
+                  <Pencil />
+                </Button>
+              </>
+            )}
             <Button
               variant="ghost"
               size="icon-xs"

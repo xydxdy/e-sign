@@ -33,7 +33,11 @@ export default async function RecipientsPage({ params }: { params: Promise<{ id:
       ...party,
       fieldCount: fields.filter((field) => field.partyId === party.id).length,
       link: link
-        ? { expiresAt: link.expiresAt.toISOString(), openedAt: link.firstOpenedAt?.toISOString() ?? null }
+        ? {
+            expiresAt: link.expiresAt.toISOString(),
+            openedAt: link.firstOpenedAt?.toISOString() ?? null,
+            copyable: link.copyable,
+          }
         : null,
       lastEmail: email ? { status: email.status, sentAt: email.sentAt?.toISOString() ?? null } : null,
     };

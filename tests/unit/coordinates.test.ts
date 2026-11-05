@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  alignedOffset,
   clampRect,
   displayedSize,
   localToPdf,
@@ -108,5 +109,18 @@ describe("conversion to PDF user space", () => {
     // Rotate 90: rightwards on screen is +y in user space.
     expect(right.x).toBeCloseTo(start.x);
     expect(right.y).toBeCloseTo(start.y + 10);
+  });
+});
+
+describe("alignedOffset", () => {
+  it("places content at the left, center, or right of the box", () => {
+    expect(alignedOffset("left", 100, 40, 2)).toBe(2);
+    expect(alignedOffset("center", 100, 40, 2)).toBe(30);
+    expect(alignedOffset("right", 100, 40, 2)).toBe(58);
+  });
+
+  it("keeps the start of content that is too wide for the box", () => {
+    expect(alignedOffset("center", 100, 140, 2)).toBe(2);
+    expect(alignedOffset("right", 100, 140, 2)).toBe(2);
   });
 });

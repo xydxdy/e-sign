@@ -93,6 +93,8 @@ export async function createDocument(input: {
   fileName: string;
   bytes: Uint8Array;
   isTemplate?: boolean;
+  /** Starts the document with one party, so fields can be placed straight away. */
+  defaultParty?: boolean;
   /** Set when the file is already in storage, from a direct-to-Blob upload. */
   existingKey?: string;
   meta: RequestMeta;
@@ -139,6 +141,18 @@ export async function createDocument(input: {
         pageCount: inspection.pageCount,
       },
     });
+    if (input.defaultParty) {
+      const [party] = await tx
+        .insert(documentParties)
+        .values({ documentId: id, role: "Party 1", color: partyColor(0), signingOrder: 1 })
+        .returning();
+      await recordAudit(tx, {
+        ...actor,
+        partyId: party.id,
+        eventType: "party_added",
+        metadata: { role: party.role, name: party.name, email: party.email },
+      });
+    }
     return doc;
   });
 }
@@ -206,7 +220,7 @@ export async function deleteDocument(
       .where(eq(documents.id, documentId));
     await tx
       .update(signingInvitations)
-      .set({ revokedAt: new Date() })
+      .set({ revokedAt: new Date(), tokenEncrypted: null })
       .where(
         and(eq(signingInvitations.documentId, documentId), isNull(signingInvitations.revokedAt)),
       );
@@ -655,6 +669,8 @@ export async function getDocumentDetail(userId: string, documentId: string) {
           expiresAt: signingInvitations.expiresAt,
           revokedAt: signingInvitations.revokedAt,
           firstOpenedAt: signingInvitations.firstOpenedAt,
+          // Whether it can be copied again. The encrypted token itself stays on the server.
+          copyable: sql<boolean>`${signingInvitations.tokenEncrypted} is not null`,
           createdAt: signingInvitations.createdAt,
         })
         .from(signingInvitations)

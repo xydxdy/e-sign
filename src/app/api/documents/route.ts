@@ -20,6 +20,7 @@ export const POST = route(async (request) => {
     fileName: file.name.slice(0, 255),
     bytes: new Uint8Array(await file.arrayBuffer()),
     isTemplate: form.get("isTemplate") === "true",
+    defaultParty: form.get("defaultParty") === "true",
     meta: requestMeta(request),
   });
   return NextResponse.json({ id: document.id }, { status: 201 });

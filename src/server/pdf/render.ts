@@ -1,16 +1,21 @@
 import { PDFDocument, PDFPage, degrees, rgb } from "pdf-lib";
 import {
+  alignedOffset,
   localToPdf,
   toPdfPlacement,
   type PageGeometry,
   type PdfPlacement,
 } from "@/lib/coordinates";
 import {
+  DEFAULT_CHECK_STYLE,
   DEFAULT_FONT_SIZE,
+  formatDate,
   type AttachmentValue,
+  type CheckStyle,
   type FieldConfig,
   type FieldKind,
   type SignatureValue,
+  type TextAlign,
 } from "@/lib/fields";
 import { drawRun, FontSet, wrapText } from "./fonts";
 
@@ -115,14 +120,15 @@ class FieldPainter {
     return Math.max(size, MIN_FONT_SIZE);
   }
 
-  async singleLine(text: string, preferred: number) {
+  async singleLine(text: string, preferred: number, align: TextAlign = "left") {
     const size = await this.fitSingleLine(text, preferred);
     // Noto's cap height is about 0.71em; this visually centers the line in the box.
     const baseline = (this.placement.height - size * 0.71) / 2;
-    await this.text(text, PADDING, baseline, size);
+    const textWidth = await this.fonts.width(text, size);
+    await this.text(text, alignedOffset(align, this.placement.width, textWidth, PADDING), baseline, size);
   }
 
-  async multiLine(text: string, preferred: number) {
+  async multiLine(text: string, preferred: number, align: TextAlign = "left") {
     const { width, height } = this.placement;
     const available = Math.max(1, width - PADDING * 2);
     let size = preferred;
@@ -134,21 +140,24 @@ class FieldPainter {
     let baseline = height - PADDING - size;
     for (const line of lines) {
       if (baseline < 0) break;
-      await this.text(line, PADDING, baseline, size);
+      const lineWidth = await this.fonts.width(line, size);
+      await this.text(line, alignedOffset(align, width, lineWidth, PADDING), baseline, size);
       baseline -= size * LINE_HEIGHT;
     }
   }
 
-  checkbox(checked: boolean) {
+  checkbox(checked: boolean, style: CheckStyle) {
     const { width, height } = this.placement;
     const side = Math.min(width, height);
     const left = (width - side) / 2;
     const bottom = (height - side) / 2;
     const stroke = Math.max(0.6, side * 0.06);
-    this.line(left, bottom, left + side, bottom, stroke);
-    this.line(left + side, bottom, left + side, bottom + side, stroke);
-    this.line(left + side, bottom + side, left, bottom + side, stroke);
-    this.line(left, bottom + side, left, bottom, stroke);
+    if (style === "box") {
+      this.line(left, bottom, left + side, bottom, stroke);
+      this.line(left + side, bottom, left + side, bottom + side, stroke);
+      this.line(left + side, bottom + side, left, bottom + side, stroke);
+      this.line(left, bottom + side, left, bottom, stroke);
+    }
     if (checked) {
       const check = Math.max(1, side * 0.13);
       this.line(left + side * 0.2, bottom + side * 0.5, left + side * 0.42, bottom + side * 0.24, check);
@@ -210,13 +219,13 @@ async function paintField(
       if (value) await painter.image(await loadFile((value as SignatureValue).fileId));
       return;
     case "checkbox":
-      painter.checkbox(value === true);
+      painter.checkbox(value === true, config.checkStyle ?? DEFAULT_CHECK_STYLE);
       return;
     case "radio":
       if (value) await painter.radio(config.options ?? [], value as string, fontSize);
       return;
     case "textarea":
-      if (value) await painter.multiLine(value as string, fontSize);
+      if (value) await painter.multiLine(value as string, fontSize, config.textAlign);
       return;
     case "attachment":
       if (value) {
@@ -234,7 +243,9 @@ async function paintField(
       return;
     default:
       if (value !== null && value !== undefined && value !== "") {
-        await painter.singleLine(String(value), fontSize);
+        const text =
+          field.fieldType === "date" ? formatDate(String(value), config.dateFormat) : String(value);
+        await painter.singleLine(text, fontSize, config.textAlign);
       }
   }
 }
