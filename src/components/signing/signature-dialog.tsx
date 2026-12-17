@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { SignatureMethod } from "@/lib/fields";
+import { drawStrokePoint, PEN_WIDTH, strokeBounds, type Stroke } from "@/lib/signature-strokes";
 
 const INK = "#0d1738";
 
@@ -23,12 +24,19 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   );
 }
 
+function preparePen(ctx: CanvasRenderingContext2D) {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = INK;
+  ctx.fillStyle = INK;
+  ctx.lineWidth = PEN_WIDTH;
+}
+
 /** Pointer-based pad: works with mouse, touch, and stylus. */
 function DrawPad({ onChange }: { onChange: (canvas: HTMLCanvasElement | null) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
-  const last = useRef<{ x: number; y: number; midX: number; midY: number } | null>(null);
-  const bounds = useRef<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
+  const strokes = useRef<Stroke[]>([]);
 
   useEffect(() => {
     const node = canvas.current!;
@@ -38,39 +46,39 @@ function DrawPad({ onChange }: { onChange: (canvas: HTMLCanvasElement | null) =>
     node.height = Math.floor(rect.height * ratio);
     const ctx = node.getContext("2d")!;
     ctx.scale(ratio, ratio);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = INK;
-    ctx.lineWidth = 2.4;
+    preparePen(ctx);
   }, []);
 
   const point = (event: React.PointerEvent) => {
     const rect = canvas.current!.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   };
-  const track = (x: number, y: number) => {
-    const b = bounds.current;
-    bounds.current = b
-      ? { minX: Math.min(b.minX, x), minY: Math.min(b.minY, y), maxX: Math.max(b.maxX, x), maxY: Math.max(b.maxY, y) }
-      : { minX: x, minY: y, maxX: x, maxY: y };
+  /** Adds a point to the current stroke and paints it. */
+  const extend = (event: React.PointerEvent) => {
+    const stroke = strokes.current[strokes.current.length - 1];
+    stroke.push(point(event));
+    drawStrokePoint(canvas.current!.getContext("2d")!, stroke, stroke.length - 1);
   };
 
-  /** The drawing, cropped to its strokes so it fills the signature field well. */
+  /**
+   * The drawing, cropped to its strokes so it fills the signature field well. It is redrawn
+   * rather than copied from the pad, which loses any part drawn past the pad's edges.
+   */
   const exportTrimmed = useCallback(() => {
+    const bounds = strokeBounds(strokes.current);
+    if (!bounds) return null;
     const source = canvas.current!;
-    const b = bounds.current;
-    if (!b) return null;
     const ratio = source.width / source.getBoundingClientRect().width;
-    const pad = 4;
-    const sx = Math.max(0, (b.minX - pad) * ratio);
-    const sy = Math.max(0, (b.minY - pad) * ratio);
-    const sw = Math.min(source.width - sx, (b.maxX - b.minX + pad * 2) * ratio);
-    const sh = Math.min(source.height - sy, (b.maxY - b.minY + pad * 2) * ratio);
     const out = document.createElement("canvas");
-    out.width = Math.max(1, Math.round(sw));
-    out.height = Math.max(1, Math.round(sh));
-    out.getContext("2d")!.drawImage(source, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    out.width = Math.ceil(bounds.width * ratio);
+    out.height = Math.ceil(bounds.height * ratio);
+    const ctx = out.getContext("2d")!;
+    ctx.scale(ratio, ratio);
+    ctx.translate(-bounds.x, -bounds.y);
+    preparePen(ctx);
+    for (const stroke of strokes.current) {
+      stroke.forEach((_, index) => drawStrokePoint(ctx, stroke, index));
+    }
     return out;
   }, []);
 
@@ -85,26 +93,11 @@ function DrawPad({ onChange }: { onChange: (canvas: HTMLCanvasElement | null) =>
           event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
           drawing.current = true;
-          const p = point(event);
-          last.current = { ...p, midX: p.x, midY: p.y };
-          track(p.x, p.y);
-          const ctx = canvas.current!.getContext("2d")!;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, 1.2, 0, Math.PI * 2);
-          ctx.fill();
+          strokes.current.push([]);
+          extend(event);
         }}
         onPointerMove={(event) => {
-          if (!drawing.current || !last.current) return;
-          const p = point(event);
-          const midX = (last.current.x + p.x) / 2;
-          const midY = (last.current.y + p.y) / 2;
-          const ctx = canvas.current!.getContext("2d")!;
-          ctx.beginPath();
-          ctx.moveTo(last.current.midX, last.current.midY);
-          ctx.quadraticCurveTo(last.current.x, last.current.y, midX, midY);
-          ctx.stroke();
-          last.current = { ...p, midX, midY };
-          track(p.x, p.y);
+          if (drawing.current) extend(event);
         }}
         onPointerUp={() => {
           drawing.current = false;
@@ -122,7 +115,7 @@ function DrawPad({ onChange }: { onChange: (canvas: HTMLCanvasElement | null) =>
           onClick={() => {
             const node = canvas.current!;
             node.getContext("2d")!.clearRect(0, 0, node.width, node.height);
-            bounds.current = null;
+            strokes.current = [];
             onChange(null);
           }}
         >

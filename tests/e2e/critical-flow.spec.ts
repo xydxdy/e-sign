@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
+import sharp from "sharp";
 import { inspectPdf } from "../helpers/pdf-inspect";
 
 async function twoPagePdf(): Promise<Buffer> {
@@ -74,7 +75,24 @@ async function drawSignature(page: Page) {
   for (let i = 1; i <= 20; i += 1) {
     await page.mouse.move(box.x + 60 + i * 16, box.y + 90 + Math.sin(i / 1.5) * 40);
   }
+  // Finish with a tail that runs off the bottom of the pad, as fast signatures often do.
+  await page.mouse.move(box.x + 300, box.y + box.height + 40, { steps: 8 });
   await page.mouse.up();
+}
+
+/** Counts inked pixels on the image's outer edge. Any there means the signature was cut off. */
+async function inkOnEdge(page: Page, name: string) {
+  const src = await page.getByRole("img", { name }).getAttribute("src");
+  const png = await (await page.request.get(src!)).body();
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let count = 0;
+  for (let y = 0; y < info.height; y += 1) {
+    for (let x = 0; x < info.width; x += 1) {
+      const edge = x === 0 || y === 0 || x === info.width - 1 || y === info.height - 1;
+      if (edge && data[(y * info.width + x) * info.channels + 3] > 128) count += 1;
+    }
+  }
+  return count;
 }
 
 async function signerPage(browser: Browser, url: string) {
@@ -243,6 +261,7 @@ test("two parties sign different fields of one PDF through separate links", asyn
   await a.page.screenshot({ path: "test-results/screens/04-signature-dialog.png" });
   await a.page.getByRole("button", { name: "Apply" }).click();
   await expect(a.page.getByRole("img", { name: "Employer signature" })).toBeVisible();
+  expect(await inkOnEdge(a.page, "Employer signature")).toBe(0);
   await expect(a.page.getByTestId("progress-text")).toHaveText("3 of 3 required");
   await a.page.screenshot({ path: "test-results/screens/05-signing-room.png" });
   await a.page.getByRole("button", { name: "Save draft" }).click();

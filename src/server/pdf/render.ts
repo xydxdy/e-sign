@@ -40,14 +40,16 @@ export interface RenderField {
 }
 
 export function pageGeometry(page: PDFPage): PageGeometry {
-  const box = page.getCropBox();
-  return {
-    x: box.x,
-    y: box.y,
-    width: box.width,
-    height: box.height,
-    rotation: page.getRotation().angle,
-  };
+  const rotation = page.getRotation().angle;
+  const media = page.getMediaBox();
+  const crop = page.getCropBox();
+  // Viewers clip the crop box to the media box, and ignore it if they don't overlap.
+  const x = Math.max(crop.x, media.x);
+  const y = Math.max(crop.y, media.y);
+  const width = Math.min(crop.x + crop.width, media.x + media.width) - x;
+  const height = Math.min(crop.y + crop.height, media.y + media.height) - y;
+  if (width <= 0 || height <= 0) return { ...media, rotation };
+  return { x, y, width, height, rotation };
 }
 
 /** Reads each page's geometry, as the browser's pdf.js viewport will display it. */

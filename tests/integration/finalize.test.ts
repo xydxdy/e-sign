@@ -238,6 +238,36 @@ describe("page handling", () => {
     expect(text.y).toBeGreaterThan(200 + 500 - 50);
     expect(text.y).toBeLessThan(200 + 500);
   });
+
+  it("keeps a signature in its field when the crop box is larger than the page", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]).setCropBox(-50, -50, 800, 1000);
+    const box = { x: 0.3, y: 0.4, width: 0.26, height: 0.06 };
+    const bytes = await stampFields(
+      await doc.save(),
+      [
+        {
+          ...box,
+          id: "f",
+          pageNumber: 1,
+          fieldType: "signature",
+          configuration: {},
+          value: { fileId: "signature", method: "draw" },
+          partyName: "A",
+          signedAt: null,
+        },
+      ],
+      makeSignaturePng,
+    );
+    const [page] = await inspectPdf(bytes);
+    // Viewers only show the part of the crop box that is on the page.
+    expect(page).toMatchObject({ width: 612, height: 792 });
+    const [image] = page.images;
+    expect(image.x).toBeGreaterThanOrEqual(box.x * 612 - 0.01);
+    expect(image.x + image.width).toBeLessThanOrEqual((box.x + box.width) * 612 + 0.01);
+    expect(image.y).toBeGreaterThanOrEqual((1 - box.y - box.height) * 792 - 0.01);
+    expect(image.y + image.height).toBeLessThanOrEqual((1 - box.y) * 792 + 0.01);
+  });
 });
 
 describe("field rendering", () => {
