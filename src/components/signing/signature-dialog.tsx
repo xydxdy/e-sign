@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { SignatureMethod } from "@/lib/fields";
+import { inkBounds, removeBackground } from "@/lib/signature-background";
 import { drawStrokePoint, PEN_WIDTH, strokeBounds, type Stroke } from "@/lib/signature-strokes";
 
 const INK = "#0d1738";
@@ -22,6 +23,39 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not read the signature"))), "image/png"),
   );
+}
+
+/** Same limits as the server, so the preview matches what is stored. */
+const UPLOAD_MAX = { width: 1500, height: 600 };
+
+/** Removes the paper from an uploaded signature and crops to the ink. */
+async function cleanUpload(file: File): Promise<Blob> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error("That image could not be read");
+  }
+  const scale = Math.min(1, UPLOAD_MAX.width / bitmap.width, UPLOAD_MAX.height / bitmap.height);
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const image = ctx.getImageData(0, 0, width, height);
+  removeBackground(image.data, width, height);
+  const bounds = inkBounds(image.data, width, height);
+  if (!bounds) throw new Error("No signature could be found in that image");
+  const cropped = document.createElement("canvas");
+  cropped.width = bounds.width;
+  cropped.height = bounds.height;
+  cropped
+    .getContext("2d")!
+    .putImageData(image, -bounds.x, -bounds.y, bounds.x, bounds.y, bounds.width, bounds.height);
+  return canvasToBlob(cropped);
 }
 
 function preparePen(ctx: CanvasRenderingContext2D) {
@@ -181,14 +215,27 @@ export function SignatureDialog({
   const [tab, setTab] = useState<SignatureMethod>("draw");
   const [drawn, setDrawn] = useState<HTMLCanvasElement | null>(null);
   const [typed, setTyped] = useState(defaultText);
-  const [upload, setUpload] = useState<File | null>(null);
+  const [upload, setUpload] = useState<Blob | null>(null);
   const [uploadPreview, setUploadPreview] = useState<string | null>(null);
+  const [cleaning, setCleaning] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  function chooseUpload(file: File | null) {
+  async function chooseUpload(file: File | null) {
     if (uploadPreview) URL.revokeObjectURL(uploadPreview);
-    setUpload(file);
-    setUploadPreview(file ? URL.createObjectURL(file) : null);
+    setUpload(null);
+    setUploadPreview(null);
+    setLocalError(null);
+    if (!file) return;
+    setCleaning(true);
+    try {
+      const cleaned = await cleanUpload(file);
+      setUpload(cleaned);
+      setUploadPreview(URL.createObjectURL(cleaned));
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : "That image could not be read");
+    } finally {
+      setCleaning(false);
+    }
   }
 
   const ready = tab === "draw" ? drawn !== null : tab === "type" ? typed.trim().length > 0 : upload !== null;
@@ -261,13 +308,18 @@ export function SignatureDialog({
               onChange={(e) => chooseUpload(e.target.files?.[0] ?? null)}
             />
             <div className="flex h-28 items-center justify-center overflow-hidden rounded-lg border bg-zinc-50 text-sm text-zinc-500">
-              {uploadPreview ? (
+              {cleaning ? (
+                <Loader2 className="size-5 animate-spin" aria-label="Removing the background" />
+              ) : uploadPreview ? (
                 // eslint-disable-next-line @next/next/no-img-element -- a local blob: preview
                 <img src={uploadPreview} alt="Selected signature" className="max-h-full object-contain" />
               ) : (
                 "PNG, JPEG, or WebP, up to 2 MB"
               )}
             </div>
+            <p className="text-xs text-zinc-500">
+              The paper behind your signature is removed, so only the ink appears on the document.
+            </p>
           </TabsContent>
         </Tabs>
         {message && (

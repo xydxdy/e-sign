@@ -34,6 +34,7 @@ import {
   type SignatureValue,
 } from "@/lib/fields";
 import { CONSENT_TEXT } from "@/lib/consent";
+import { inkBounds, removeBackground } from "@/lib/signature-background";
 import {
   generateOtp,
   generateToken,
@@ -746,7 +747,10 @@ export async function declineSigning(
 }
 
 /** Re-encodes to PNG, which drops metadata and anything hidden in the original file. */
-export async function sanitizeSignatureImage(bytes: Uint8Array): Promise<Buffer> {
+export async function sanitizeSignatureImage(
+  bytes: Uint8Array,
+  options: { removeBackground?: boolean } = {},
+): Promise<Buffer> {
   if (bytes.length === 0) throw badRequest("The signature image is empty");
   if (bytes.length > MAX_SIGNATURE_BYTES) {
     throw new AppError(413, "file_too_large", "Signature images can be at most 2 MB");
@@ -755,15 +759,30 @@ export async function sanitizeSignatureImage(bytes: Uint8Array): Promise<Buffer>
   if (!type || !["image/png", "image/jpeg", "image/webp"].includes(type.mime)) {
     throw badRequest("Use a PNG, JPEG, or WebP image for your signature");
   }
+  let image: { data: Buffer; info: { width: number; height: number } };
   try {
-    return await sharp(bytes, { limitInputPixels: 25_000_000 })
+    image = await sharp(bytes, { limitInputPixels: 25_000_000 })
       .rotate()
       .resize({ width: 1500, height: 600, fit: "inside", withoutEnlargement: true })
-      .png({ compressionLevel: 9 })
-      .toBuffer();
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
   } catch {
     throw badRequest("That image could not be read");
   }
+  const { data, info } = image;
+  const raw = { raw: { width: info.width, height: info.height, channels: 4 as const } };
+  if (!options.removeBackground) {
+    return sharp(data, raw).png({ compressionLevel: 9 }).toBuffer();
+  }
+  // Photos and scans arrive on paper: keep only the ink, cropped to it.
+  removeBackground(data, info.width, info.height);
+  const bounds = inkBounds(data, info.width, info.height);
+  if (!bounds) throw badRequest("No signature could be found in that image");
+  return sharp(data, raw)
+    .extract({ left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
 }
 
 export async function storeSignature(
@@ -774,7 +793,9 @@ export async function storeSignature(
   if (!SIGNATURE_METHODS.includes(input.method as SignatureMethod)) {
     throw badRequest("Unknown signature method");
   }
-  const png = await sanitizeSignatureImage(input.bytes);
+  const png = await sanitizeSignatureImage(input.bytes, {
+    removeBackground: input.method === "upload",
+  });
   const fileId = randomUUID();
   const fileKey = `documents/${context.document.id}/parties/${context.party.id}/${fileId}.png`;
   const db = getDb();
