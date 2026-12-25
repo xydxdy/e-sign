@@ -39,6 +39,7 @@ export const AUDIT_EVENT_LABELS: Record<string, string> = {
   finalization_failed: "Finalization attempt failed",
   final_downloaded: "Finalized PDF downloaded",
   document_voided: "Document voided",
+  document_recalled: "Recalled to draft for editing",
   document_expired: "Document expired",
 };
 

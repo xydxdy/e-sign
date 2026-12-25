@@ -47,7 +47,7 @@ import { AppError, badRequest } from "../errors";
 import { consumeRateLimit, enforceRateLimit, isRateLimited } from "../rate-limit";
 import { getStorage } from "../storage";
 import { recordAudit, type RequestMeta } from "./audit";
-import { enqueueEmail, isPartysTurn, unlockNextParties } from "./invitations";
+import { enqueueEmail, isPartysTurn, sendRound, unlockNextParties } from "./invitations";
 
 export const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
 export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
@@ -65,7 +65,9 @@ export type SignerGate =
   | "doc_completed"
   | "doc_declined"
   | "doc_voided"
-  | "doc_expired";
+  | "doc_expired"
+  /** The owner took the document back to edit it. The link works again once it's resent. */
+  | "doc_editing";
 
 export interface SignerRequest {
   meta: RequestMeta;
@@ -116,7 +118,9 @@ export async function resolveToken(token: string, request: SignerRequest): Promi
       "link_revoked",
       row.document.status === "voided"
         ? "The sender voided this document, so it can no longer be signed."
-        : "This signing link is no longer active. A newer link may have been sent to you.",
+        : row.document.status === "draft"
+          ? "The sender is making changes to this document. You'll get a new link when it's ready."
+          : "This signing link is no longer active. A newer link may have been sent to you.",
     );
   }
   if (row.invitation.expiresAt <= new Date()) {
@@ -174,6 +178,8 @@ export function computeGate(
   finalizing: boolean,
 ): SignerGate {
   switch (document.status) {
+    case "draft":
+      return "doc_editing";
     case "voided":
       return "doc_voided";
     case "expired":
@@ -210,6 +216,8 @@ export async function expireIfDue(db: DbOrTx, document: Document): Promise<Docum
 
 /** Records the first open of a link. Later opens leave the audit trail untouched. */
 export async function recordOpen(context: SignerContext, meta: RequestMeta): Promise<void> {
+  // Opens are counted once the document is out for signature again.
+  if (context.gate === "doc_editing") return;
   const db = getDb();
   const [first] = await db
     .update(signingInvitations)
@@ -393,6 +401,7 @@ const GATE_MESSAGES: Record<Exclude<SignerGate, "ready">, { code: string; messag
   doc_declined: { status: 409, code: "document_declined", message: "This document was declined." },
   doc_voided: { status: 409, code: "document_voided", message: "This document was voided by its sender." },
   doc_expired: { status: 409, code: "document_expired", message: "This document has expired." },
+  doc_editing: { status: 409, code: "document_editing", message: "The sender is making changes to this document." },
 };
 
 function assertReady(gate: SignerGate): void {
@@ -652,7 +661,7 @@ export async function submitSigning(
       .from(users)
       .where(eq(users.id, document.ownerId));
     await enqueueEmail(tx, {
-      idempotencyKey: `party_completed:${party.id}`,
+      idempotencyKey: `party_completed:${party.id}:${sendRound(document)}`,
       kind: "party_completed",
       documentId: document.id,
       partyId: party.id,
@@ -710,7 +719,7 @@ export async function declineSigning(
       .from(users)
       .where(eq(users.id, document.ownerId));
     await enqueueEmail(tx, {
-      idempotencyKey: `party_declined:${party.id}`,
+      idempotencyKey: `party_declined:${party.id}:${sendRound(document)}`,
       kind: "party_declined",
       documentId: document.id,
       partyId: party.id,

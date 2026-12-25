@@ -29,6 +29,10 @@ function maskEmail(email: string | null): string {
 }
 
 const TERMINAL: Partial<Record<SignerContext["gate"], { title: string; body: string }>> = {
+  doc_editing: {
+    title: "This document is being updated",
+    body: "The sender is making changes. Keep this link: it will work again once they send the updated document.",
+  },
   doc_voided: { title: "This document was voided", body: "The sender cancelled it, so no action is needed." },
   doc_expired: { title: "This document has expired", body: "Contact the sender if you still need to sign it." },
   doc_declined: { title: "This document was declined", body: "A party declined to sign, so it can't be completed." },

@@ -67,6 +67,7 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
           status={document.status}
           hasFinal={Boolean(document.finalizedFileKey)}
           finalizationFailed={finalizationJob?.status === "failed"}
+          signedCount={parties.filter((party) => party.status === "signed").length}
         />
         {finalizing && (
           <p role="status" className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">

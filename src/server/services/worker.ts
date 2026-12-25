@@ -11,7 +11,7 @@ import { appUrl, getEmailDriver, renderEmail } from "../email";
 import { pruneRateLimits } from "../rate-limit";
 import { recordAudit } from "./audit";
 import { finalizeDocument } from "./finalize";
-import { mintInvitation, signingUrl } from "./invitations";
+import { mintInvitation, reuseOrMintInvitation, signingUrl } from "./invitations";
 import { expireIfDue } from "./signing";
 
 const MAX_JOB_ATTEMPTS = 5;
@@ -113,24 +113,36 @@ async function composeDelivery(delivery: Delivery) {
     : undefined;
 
   switch (delivery.kind) {
-    case "invitation": {
+    case "invitation":
+    case "invitation_resend": {
       if (!party || !active || party.status === "signed" || party.status === "declined") return null;
       // The token is minted here, right before sending, so no raw token is ever at rest.
-      const token = await db.transaction((tx) =>
-        mintInvitation(tx, {
-          documentId: document.id,
-          partyId: party.id,
-          expiresAt: document.expiresAt!,
-          delivery: "email",
-        }),
+      // A first invitation reuses a link the party already holds, e.g. from before the
+      // document was edited; a resend always replaces it.
+      const input = {
+        documentId: document.id,
+        partyId: party.id,
+        expiresAt: document.expiresAt!,
+        delivery: "email" as const,
+      };
+      const { token, reusedFrom } = await db.transaction((tx) =>
+        delivery.kind === "invitation_resend"
+          ? mintInvitation(tx, input).then((t) => ({ token: t, reusedFrom: null }))
+          : reuseOrMintInvitation(tx, input),
       );
+      // A link older than this round of sending dates from before the document was edited.
+      const updated = Boolean(reusedFrom && document.sentAt && reusedFrom < document.sentAt);
       return {
-        subject: `${sender.name} invited you to sign "${document.title}"`,
+        subject: updated
+          ? `${sender.name} updated "${document.title}"`
+          : `${sender.name} invited you to sign "${document.title}"`,
         ...renderEmail({
-          heading: `Please sign "${document.title}"`,
+          heading: updated ? `"${document.title}" was updated` : `Please sign "${document.title}"`,
           paragraphs: [
             `Hi ${party.name},`,
-            `${sender.name} has asked you to sign this document as ${party.role}.`,
+            updated
+              ? `${sender.name} made changes to this document. Please review it and sign as ${party.role}. Your link is the same as before.`
+              : `${sender.name} has asked you to sign this document as ${party.role}.`,
             ...(document.message ? [`Message from ${sender.name}: ${document.message}`] : []),
           ],
           action: { label: "Review and sign", url: signingUrl(token) },
@@ -279,7 +291,7 @@ export async function processEmails(limit = 25): Promise<number> {
           lastError: message.slice(0, 1000),
         })
         .where(eq(emailDeliveries.id, delivery.id));
-      if (gaveUp && delivery.kind === "invitation") {
+      if (gaveUp && delivery.kind.startsWith("invitation")) {
         await recordAudit(db, {
           documentId: delivery.documentId,
           partyId: delivery.partyId,

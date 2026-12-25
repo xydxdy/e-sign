@@ -58,6 +58,35 @@ export async function mintInvitation(
   return token;
 }
 
+/**
+ * Returns the party's live link if it can be read back, extending it to `expiresAt`;
+ * otherwise mints a new one. Used so that links survive a document being edited.
+ */
+export async function reuseOrMintInvitation(
+  tx: Tx,
+  input: Parameters<typeof mintInvitation>[1],
+): Promise<{ token: string; reusedFrom: Date | null }> {
+  const [live] = await tx
+    .select({
+      id: signingInvitations.id,
+      tokenEncrypted: signingInvitations.tokenEncrypted,
+      createdAt: signingInvitations.createdAt,
+    })
+    .from(signingInvitations)
+    .where(
+      and(eq(signingInvitations.partyId, input.partyId), isNull(signingInvitations.revokedAt)),
+    );
+  const token = live?.tokenEncrypted ? decryptToken(live.tokenEncrypted) : null;
+  if (live && token) {
+    await tx
+      .update(signingInvitations)
+      .set({ expiresAt: input.expiresAt })
+      .where(eq(signingInvitations.id, live.id));
+    return { token, reusedFrom: live.createdAt };
+  }
+  return { token: await mintInvitation(tx, input), reusedFrom: null };
+}
+
 export async function enqueueEmail(
   tx: Tx,
   input: {
@@ -72,6 +101,11 @@ export async function enqueueEmail(
     .insert(emailDeliveries)
     .values({ ...input, partyId: input.partyId ?? null })
     .onConflictDoNothing({ target: emailDeliveries.idempotencyKey });
+}
+
+/** Tells one round of sending apart from the next, after a recall for editing. */
+export function sendRound(doc: Pick<Document, "sentAt">): number {
+  return doc.sentAt?.getTime() ?? 0;
 }
 
 /**
@@ -181,7 +215,8 @@ export async function sendDocument(
       }
       if (mode === "links") {
         // Every party gets a link now; the server still enforces the sequential turn.
-        const token = await mintInvitation(tx, {
+        // A link from before the document was edited keeps working.
+        const { token } = await reuseOrMintInvitation(tx, {
           documentId,
           partyId: party.id,
           expiresAt,
@@ -195,9 +230,19 @@ export async function sendDocument(
           name: party.name,
           url: signingUrl(token),
         });
-      } else if (eligible.has(party.id)) {
+      } else {
+        // Links kept from an earlier round must not outlive the new deadline.
+        await tx
+          .update(signingInvitations)
+          .set({ expiresAt })
+          .where(
+            and(eq(signingInvitations.partyId, party.id), isNull(signingInvitations.revokedAt)),
+          );
+      }
+      if (mode === "email" && eligible.has(party.id)) {
         await enqueueEmail(tx, {
-          idempotencyKey: `invitation:${party.id}:initial`,
+          // Scoped by send time: a document recalled for editing can be sent again.
+          idempotencyKey: `invitation:${party.id}:initial:${now.getTime()}`,
           kind: "invitation",
           documentId,
           partyId: party.id,
@@ -226,7 +271,7 @@ export async function unlockNextParties(tx: Tx, doc: Document, parties: Party[])
     if (!party.email) continue;
     // In links mode the party already holds their link, so we only say it's their turn.
     await enqueueEmail(tx, {
-      idempotencyKey: `${doc.deliveryMode === "email" ? "invitation" : "your_turn"}:${party.id}:unlock`,
+      idempotencyKey: `${doc.deliveryMode === "email" ? "invitation" : "your_turn"}:${party.id}:unlock:${sendRound(doc)}`,
       kind: doc.deliveryMode === "email" ? "invitation" : "your_turn",
       documentId: doc.id,
       partyId: party.id,
@@ -332,8 +377,8 @@ export async function revokeInvitation(
 }
 
 /**
- * Queues a fresh invitation. Because only hashes are stored, the old link can't be
- * re-sent, so the worker mints a new one and the earlier link stops working.
+ * Queues a fresh invitation. The worker mints a new link for it, so the earlier link
+ * stops working: resending is also how an owner replaces a link that was forwarded.
  */
 export async function resendInvitation(
   userId: string,
@@ -353,7 +398,7 @@ export async function resendInvitation(
     }
     await enqueueEmail(tx, {
       idempotencyKey: `invitation:${partyId}:resend:${Date.now()}`,
-      kind: "invitation",
+      kind: "invitation_resend",
       documentId,
       partyId,
       toEmail: party.email,

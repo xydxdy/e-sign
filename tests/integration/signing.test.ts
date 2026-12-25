@@ -30,7 +30,7 @@ import {
   revokeInvitation,
   sendDocument,
 } from "@/server/services/invitations";
-import { voidDocument } from "@/server/services/lifecycle";
+import { recallDocument, voidDocument } from "@/server/services/lifecycle";
 import {
   buildSignerView,
   declineSigning,
@@ -504,6 +504,107 @@ describe("invitation expiration and revocation", () => {
     await voidDocument(s.ownerId, s.documentId, "mistake", META);
     expect(await documentStatus(s.documentId)).toBe("voided");
     await expectAppError(resolveToken(s.links.Employer, signerRequest()), "link_revoked", 410);
+  });
+});
+
+describe("editing a document out for signature", () => {
+  const LINK = /https:\/\/sign\.test\/sign\/[\w-]+/;
+
+  it("returns it to draft, discards signatures, and keeps the same links", async () => {
+    const s = await sendScenario({});
+    const employer = fieldOf(s, "Employer");
+    await submit(s.links.Employer, { [employer.id]: "signed before the edit" });
+    expect(await documentStatus(s.documentId)).toBe("partially_signed");
+
+    await recallDocument(s.ownerId, s.documentId, META);
+    expect(await documentStatus(s.documentId)).toBe("draft");
+    for (const party of s.parties) expect(await partyStatus(party.id)).toBe("waiting");
+    const values = await getDb().select().from(fieldValues).where(eq(fieldValues.fieldId, employer.id));
+    expect(values).toHaveLength(0);
+
+    // While it is a draft, the old links explain what is going on and allow nothing.
+    const during = await contextFor(s.links.Employer);
+    expect(during.context.gate).toBe("doc_editing");
+    await expectAppError(
+      submitSigning(during.context, { values: { [employer.id]: "x" }, consent: true }, during.request),
+      "document_editing",
+      409,
+    );
+
+    // Edit and send again: the same links now work, and everyone signs afresh.
+    const fields = await saveFields(
+      s.ownerId,
+      s.documentId,
+      s.parties.map((p) => field(p.id, "text", { label: `${p.role} revised` })),
+      META,
+    );
+    const { links } = await sendDocument(s.ownerId, s.documentId, { mode: "links" }, META);
+    for (const link of links) expect(tokenFrom(link.url)).toBe(s.links[link.role]);
+    const revised = fields.find((f) => f.partyId === employer.partyId)!;
+    expect((await contextFor(s.links.Employer)).context.gate).toBe("ready");
+    await submit(s.links.Employer, { [revised.id]: "signed after the edit" });
+    expect(await documentStatus(s.documentId)).toBe("partially_signed");
+  });
+
+  it("emails the same link again, saying the document was updated", async () => {
+    const owner = await makeUser();
+    const doc = await createDocument({ ownerId: owner.id, title: "Mail", fileName: "a.pdf", bytes: await makePdf(), meta: META });
+    const party = await addParty(owner.id, doc.id, { role: "A", name: "Ann", email: "ann-recall@example.com" }, META);
+    await saveFields(owner.id, doc.id, [field(party.id, "text")], META);
+    await sendDocument(owner.id, doc.id, { mode: "email" }, META);
+    await processEmails();
+    await recallDocument(owner.id, doc.id, META);
+    await sendDocument(owner.id, doc.id, { mode: "email" }, META);
+    await processEmails();
+    const sent = memoryMailbox.filter((m) => m.to === "ann-recall@example.com");
+    expect(sent).toHaveLength(2);
+    expect(sent[0].subject).toContain("invited you");
+    expect(sent[1].subject).toContain("updated");
+    expect(sent[1].text.match(LINK)![0]).toBe(sent[0].text.match(LINK)![0]);
+    expect((await contextFor(tokenFrom(sent[1].text.match(LINK)![0]))).context.gate).toBe("ready");
+  });
+
+  it("drops invitations still queued from before the edit", async () => {
+    const owner = await makeUser();
+    const doc = await createDocument({ ownerId: owner.id, title: "Mail", fileName: "a.pdf", bytes: await makePdf(), meta: META });
+    const party = await addParty(owner.id, doc.id, { role: "A", name: "Ann", email: "ann-queued@example.com" }, META);
+    await saveFields(owner.id, doc.id, [field(party.id, "text")], META);
+    await sendDocument(owner.id, doc.id, { mode: "email" }, META);
+    await recallDocument(owner.id, doc.id, META);
+    await sendDocument(owner.id, doc.id, { mode: "email" }, META);
+    await processEmails();
+    expect(memoryMailbox.filter((m) => m.to === "ann-queued@example.com")).toHaveLength(1);
+  });
+
+  it("revokes a party's link when their email is changed during the edit", async () => {
+    const s = await sendScenario({});
+    const employee = s.parties.find((p) => p.role === "Employee")!;
+    await recallDocument(s.ownerId, s.documentId, META);
+    await updateParty(s.ownerId, s.documentId, employee.id, { email: "someone-else@example.com" }, META);
+    await expectAppError(resolveToken(s.links.Employee, signerRequest()), "link_revoked", 410);
+    expect((await contextFor(s.links.Employer)).context.gate).toBe("doc_editing");
+
+    const { links } = await sendDocument(s.ownerId, s.documentId, { mode: "links" }, META);
+    const fresh = tokenFrom(links.find((l) => l.role === "Employee")!.url);
+    expect(fresh).not.toBe(s.links.Employee);
+    expect((await contextFor(fresh)).context.gate).toBe("ready");
+  });
+
+  it("refuses once everyone has signed, and for documents not out for signature", async () => {
+    const s = await sendScenario({ roles: ["A"] });
+    await submit(s.links.A, { [fieldOf(s, "A").id]: "x" });
+    await expectAppError(recallDocument(s.ownerId, s.documentId, META), "document_finalizing", 409);
+
+    const other = await sendScenario({});
+    await voidDocument(other.ownerId, other.documentId, undefined, META);
+    await expectAppError(recallDocument(other.ownerId, other.documentId, META), "document_not_active", 409);
+  });
+
+  it("is only available to the owner", async () => {
+    const s = await sendScenario({});
+    const stranger = await makeUser("Stranger");
+    await expectAppError(recallDocument(stranger.id, s.documentId, META), "not_found", 404);
+    expect(await documentStatus(s.documentId)).toBe("pending");
   });
 });
 

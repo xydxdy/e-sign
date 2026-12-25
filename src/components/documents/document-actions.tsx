@@ -25,15 +25,18 @@ export function DocumentActions({
   status,
   hasFinal,
   finalizationFailed,
+  signedCount = 0,
 }: {
   id: string;
   title: string;
   status: DocumentStatus;
   hasFinal: boolean;
   finalizationFailed: boolean;
+  /** Parties who have already signed, whose signatures editing would discard. */
+  signedCount?: number;
 }) {
   const router = useRouter();
-  const [dialog, setDialog] = useState<"rename" | "void" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"rename" | "edit" | "void" | "delete" | null>(null);
   const [name, setName] = useState(title);
   const active = status === "pending" || status === "partially_signed";
 
@@ -65,9 +68,14 @@ export function DocumentActions({
         </>
       )}
       {active && (
-        <Button variant="outline" nativeButton={false} render={<Link href={`/documents/${id}/recipients`} />}>
-          <Users /> Manage recipients
-        </Button>
+        <>
+          <Button variant="outline" onClick={() => setDialog("edit")}>
+            <Pencil /> Edit
+          </Button>
+          <Button variant="outline" nativeButton={false} render={<Link href={`/documents/${id}/recipients`} />}>
+            <Users /> Manage recipients
+          </Button>
+        </>
       )}
       {finalizationFailed && (
         <Button
@@ -144,6 +152,27 @@ export function DocumentActions({
         </DialogContent>
       </Dialog>
 
+      <ConfirmDialog
+        open={dialog === "edit"}
+        onOpenChange={(open) => setDialog(open ? "edit" : null)}
+        title="Edit this document?"
+        description={
+          signedCount > 0
+            ? `It goes back to draft until you send it again. ${signedCount === 1 ? "The signature already collected is" : `The ${signedCount} signatures already collected are`} discarded, so everyone signs again. Recipients keep their current links.`
+            : "It goes back to draft until you send it again. Recipients keep their current links, which show that the document is being updated in the meantime."
+        }
+        confirmLabel="Edit document"
+        destructive={signedCount > 0}
+        onConfirm={async () => {
+          try {
+            await api(`/api/documents/${id}/recall`, { json: {} });
+            router.push(`/documents/${id}/edit`);
+            router.refresh();
+          } catch (e) {
+            toast.error(errorMessage(e));
+          }
+        }}
+      />
       <ConfirmDialog
         open={dialog === "void"}
         onOpenChange={(open) => setDialog(open ? "void" : null)}

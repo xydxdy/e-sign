@@ -5,7 +5,7 @@ import { latestVersion } from "@/server/services/documents";
 
 export const maxDuration = 120;
 
-const NO_ACCESS = new Set(["otp_required", "doc_voided", "doc_expired", "doc_declined"]);
+const NO_ACCESS = new Set(["otp_required", "doc_voided", "doc_expired", "doc_declined", "doc_editing"]);
 
 /** The original PDF for the signing screen. The token alone grants access. */
 export const GET = route<{ token: string }>(async (request, { params }) => {

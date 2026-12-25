@@ -449,6 +449,13 @@ export async function updateParty(
       .set(provided)
       .where(eq(documentParties.id, partyId))
       .returning();
+    if (doc.status === "draft" && "email" in provided && provided.email !== party.email) {
+      // A link kept from before an edit must not stay with the previous recipient.
+      await tx
+        .update(signingInvitations)
+        .set({ revokedAt: new Date(), tokenEncrypted: null })
+        .where(and(eq(signingInvitations.partyId, partyId), isNull(signingInvitations.revokedAt)));
+    }
     await recordAudit(tx, {
       documentId,
       partyId,
